@@ -1,0 +1,6 @@
+# Override for laptops and CI without NVIDIA GPUs: the worker uses a slim Python image and
+# CPU PyTorch, and training runs in CPU mode (the UI says so).
+services:
+  worker:
+    build: { context: ., dockerfile: backend/Dockerfile.worker.cpu }
+    deploy: !reset {}

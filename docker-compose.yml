@@ -1,0 +1,80 @@
+# AI Factory, Phase 1.  docker compose up -d --build   then open http://<host>:8080
+# The worker needs the NVIDIA Container Toolkit. On a machine without GPUs use:
+#   docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build
+name: ai-factory
+
+x-common-env: &common-env
+  AIF_DATABASE_URL: postgresql+psycopg://aif:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/aifactory
+  AIF_STORAGE_DIR: /data
+  AIF_JWT_SECRET: ${AIF_JWT_SECRET:?set AIF_JWT_SECRET in .env}
+  AIF_ADMIN_EMAIL: ${AIF_ADMIN_EMAIL:-admin@aifactory.local}
+  AIF_ADMIN_PASSWORD: ${AIF_ADMIN_PASSWORD:?set AIF_ADMIN_PASSWORD in .env}
+  AIF_ALLOW_SELF_REGISTRATION: ${AIF_ALLOW_SELF_REGISTRATION:-true}
+  AIF_MLFLOW_TRACKING_URI: ${AIF_MLFLOW_TRACKING_URI:-}
+  AIF_CORS_ORIGINS: ${AIF_CORS_ORIGINS:-http://localhost:8080}
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: aifactory
+      POSTGRES_USER: aif
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aif -d aifactory"]
+      interval: 5s
+      retries: 20
+
+  api:
+    build: { context: ., dockerfile: backend/Dockerfile.api }
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      AIF_CUSTOM_MODELS_DIR: /custom_models
+    volumes: [storage:/data, ./custom_models:/custom_models:ro]
+    depends_on: { db: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 10s
+      retries: 10
+
+  worker:
+    build: { context: ., dockerfile: backend/Dockerfile.worker, args: { NGC_TAG: "${NGC_TAG:-26.11}" } }
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      AIF_CUSTOM_MODELS_DIR: /custom_models
+      NVIDIA_VISIBLE_DEVICES: ${GPU_IDS:-all}  # e.g. 0,1,2,3
+    volumes:
+      - storage:/data
+      - ./custom_models:/custom_models:ro      # admin-placed model code only; never user uploads
+    depends_on: { api: { condition: service_healthy } }
+    ipc: host                                 # PyTorch DataLoader shared memory
+    ulimits: { memlock: -1, stack: 67108864 }
+    deploy:
+      resources:
+        limits: { cpus: "${WORKER_CPUS:-32}", memory: "${WORKER_MEMORY:-256g}" }
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all                      # limit with NVIDIA_VISIBLE_DEVICES below
+              capabilities: [gpu]
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports: ["${HTTP_PORT:-8080}:80"]
+    volumes: [./deploy/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro]
+    depends_on: [api]
+
+  mlflow:
+    profiles: [mlflow]
+    image: ghcr.io/mlflow/mlflow:v2.17.2
+    restart: unless-stopped
+    command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:////mlflow/mlflow.db --artifacts-destination /mlflow/artifacts
+    volumes: [mlflow:/mlflow]
+    ports: ["127.0.0.1:5000:5000"]
+
+volumes: { pgdata: {}, storage: {}, mlflow: {} }

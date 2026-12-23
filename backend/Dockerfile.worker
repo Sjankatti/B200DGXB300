@@ -1,0 +1,13 @@
+# Training worker on the NGC PyTorch container (CUDA, cuDNN, NCCL, torch, torchvision).
+# Pick the NGC tag that matches the DGX driver; 26.11 is the tag used in the B200 lab repo.
+ARG NGC_TAG=26.11
+FROM nvcr.io/nvidia/pytorch:${NGC_TAG}-py3
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY backend/requirements.txt .
+# Keep NGC's torch: install the rest without touching it.
+RUN pip install --no-cache-dir -r requirements.txt mlflow-skinny
+COPY backend/ ./
+RUN useradd -m -u 10001 aif && mkdir -p /data && chown -R aif /data /app
+USER aif
+CMD ["python", "-m", "app.worker"]

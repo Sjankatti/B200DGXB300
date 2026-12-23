@@ -1,0 +1,20 @@
+# API + worker (CPU part). PyTorch is NOT listed: in Docker the worker uses the NGC PyTorch
+# image, which already has a CUDA build of torch/torchvision. For a local CPU run, install
+# torch and torchvision separately (see README).
+fastapi>=0.115
+uvicorn[standard]>=0.30
+SQLAlchemy>=2.0
+alembic>=1.13
+psycopg[binary]>=3.2
+pydantic>=2.7
+pydantic-settings>=2.3
+PyJWT>=2.8
+bcrypt>=4.1
+python-multipart>=0.0.9
+pandas>=2.2
+numpy>=1.26
+scikit-learn>=1.5
+joblib>=1.4
+openpyxl>=3.1
+pillow>=10.3
+nvidia-ml-py>=12.535
